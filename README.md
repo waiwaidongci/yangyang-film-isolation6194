@@ -25,6 +25,15 @@ API 默认监听 `127.0.0.1:19348`。接口文档在 `/api/docs`，机器可读�
 3. `POST /api/runs` 提交 `dataset_id`、`label` 和可选的 `settings`。响应包含运行 ID 及最终状态。`GET /api/runs/{id}` 返回业务指标、表格或失败原因。
 4. 负责人调用 `POST /api/runs/{id}/review`，提交 `decision`（`approved` 或 `rejected`）和 `note`。批准后可通过 `GET /api/runs/{id}/export/{table_key}` 下载业务表。表名和字段从运行结果取得。
 
+## 森林叶覆盖排单
+
+复测位不够时，只在当前档越线批的主条之间派单。冻结的 256 棵隔离树即“当次森林”，主条控制条在每棵树落到的叶节点即“叶子”，叶标识为 `(树号, 树内叶节点号)`，同一棵树落到同一叶只算一次。排单让入选主条覆盖的叶子最多，各工位不超名额，覆盖数打平时沿用回查单原顺序。
+
+1. `PUT /api/runs/{id}/dispatch/publish` 由分析员提交 `caps`（各工位复测名额，正整数；缺省工位不限）。每次按当前占位重新贪心计算并发布。
+2. `GET /api/runs/{id}/dispatch/board` 查看整版回查清单（只读，不产生占位）：入选单、跳过原因、各工位名额占用与叶覆盖率。
+3. `POST /api/runs/{id}/dispatch/orders/{change_id}/accept` 由接单工位接单。未接单主条可随重排改变；已接单主条保留原主条占位、其叶子始终计入覆盖且不参与重排。并发接单冲突返回 409，重试不重复占位，调用方按新占位重取看板。
+4. `POST /api/runs/{id}/dispatch/late` 补录迟到控制条，沿用运行冻结的原模型补算分数与档位，不重新拟合森林；未接单批次可随之重排，已接单批次主条不变。
+
 ## 代码与配置
 
 - `backend/src/domain` 实现数据规范、模拟样本和业务算法。
@@ -33,3 +42,14 @@ API 默认监听 `127.0.0.1:19348`。接口文档在 `/api/docs`，机器可读�
 - `backend/migrations` 和 `backend/scripts` 提供 SQLite 初始化和可重复执行的演示数据装载。
 
 可在 `.env` 中配置 `BACKEND_PORT`、`SEED_DEMO` 和 `JWT_SECRET`。演示账号、默认签名密钥及模拟台账用于本地验证。启用演示数据也可执行 `docker compose exec -T backend python -m scripts.seed_demo`。
+
+## 测试
+
+测试依赖单独列在 `backend/requirements-dev.txt`（含运行时依赖、pytest、httpx）。在 `backend` 目录执行：
+
+```sh
+pip install -r requirements-dev.txt
+pytest
+```
+
+套件覆盖森林叶签名与同树同叶去重、带工位名额的贪心覆盖与打平原顺序、接单占位冻结、并发接单唯一约束、迟到控制条原模型补算，并核对原分析管线的阈值与越阈数不回归。

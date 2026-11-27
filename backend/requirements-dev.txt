@@ -1,0 +1,4 @@
+# 仅本地与 CI 测试需要；运行时依赖见 requirements.txt
+-r requirements.txt
+pytest==9.2.0
+httpx==0.29.0

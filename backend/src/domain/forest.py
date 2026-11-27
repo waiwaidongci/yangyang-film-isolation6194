@@ -13,7 +13,8 @@ def feature_matrix(rows):
     return np.asarray([[row[key] for key in FEATURES] for row in rows], dtype=np.float32)
 
 
-def score_groups(groups):
+def fit_forest(groups):
+    """按业务口径冻结 256 棵隔离树；迟到控制条补算沿用同一模型，不重新拟合。"""
     fit = feature_matrix(groups['reference_fit'])
     if np.count_nonzero(np.ptp(fit, axis=0)) < 2:
         raise ValueError('历史拟合组至少需要两项读数有变化，请核对是否导入了重复或占位读数')
@@ -28,7 +29,27 @@ def score_groups(groups):
         n_jobs=1,
     )
     forest.fit(fit)
+    return forest
+
+
+def score_matrix(forest, matrix):
+    return -forest.score_samples(matrix)
+
+
+def score_groups(groups):
+    forest = fit_forest(groups)
     return {
-        split: -forest.score_samples(feature_matrix(groups[split]))
+        split: score_matrix(forest, feature_matrix(groups[split]))
         for split in ('reference_cal', 'shift')
     }
+
+
+def leaf_signatures(forest, matrix):
+    """每条控制条返回 256 个全局叶标识 (树号, 树内叶节点号)。
+
+    同一棵树落到同一叶只算一次：集合化由排单方完成，这里只保证标识可直接当键使用。
+    """
+    # estimators_apply 形状 (样本数, 树数)，每列是对应树的叶节点编号。
+    applied = np.column_stack([tree.apply(matrix) for tree in forest.estimators_])
+    return [[(tree_index, int(node_id)) for tree_index, node_id in enumerate(nodes)]
+            for nodes in applied]
